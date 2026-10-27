@@ -96,8 +96,13 @@ class ProductController extends Controller
             $query->where('type', $request->type);
         }
 
-        if ($request->boolean('in_stock')) {
-            $query->where('in_stock', true);
+        // ?in_stock=true: only products in stock; ?in_stock=false: only those out of stock. Left out, or not a
+        // true/false value ("1"/"0", "yes"/"no" also count), it lists both. A group is in stock when a variation is.
+        $inStock = $request->filled('in_stock')
+            ? filter_var($request->input('in_stock'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
+            : null;
+        if ($inStock !== null) {
+            $query->where('in_stock', $inStock);
         }
 
         // The storefront's "Feature Product" page (?featured=1).

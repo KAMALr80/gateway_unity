@@ -48,6 +48,8 @@ return [
         'webhook_secret' => env('ERP_WEBHOOK_SECRET'),
         // An order needs a state (the account's, else the address's): the ERP's state taxes depend on it.
         'require_state' => (bool) env('ORDERS_REQUIRE_STATE', true),
+        // Out-of-stock products can go in the cart and be ordered (a backorder); the ERP gets them as a draft.
+        'allow_out_of_stock' => (bool) env('ORDERS_ALLOW_OUT_OF_STOCK', true),
         'internal_key' => env('INTERNAL_API_KEY'),
     ],
 

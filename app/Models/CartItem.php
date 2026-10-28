@@ -10,6 +10,15 @@ class CartItem extends Model
     /** Same ceiling as the storefront quantity stepper. */
     public const MAX_QUANTITY = 999;
 
+    /**
+     * Whether out-of-stock products may be carted and ordered (ORDERS_ALLOW_OUT_OF_STOCK, on by default). The
+     * default also holds while a config cached before the setting existed is still in place.
+     */
+    public static function outOfStockAllowed(): bool
+    {
+        return (bool) config('services.erp.allow_out_of_stock', true);
+    }
+
     protected $fillable = ['user_id', 'product_id', 'quantity'];
 
     protected $casts = [

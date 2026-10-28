@@ -93,7 +93,8 @@ class OrderController extends Controller
         $productIds = collect($data['items'])->pluck('product_id');
         $productQuery = Product::whereIn('id', $productIds)
             ->where('is_active', true)
-            ->where('in_stock', true)
+            // Out of stock is fine when backorders are allowed (CartItem::outOfStockAllowed).
+            ->when(! CartItem::outOfStockAllowed(), fn ($q) => $q->where('in_stock', true))
             // A grouped product only picks a variation (as in the cart); it has no price of its own.
             ->where('type', '!=', 'grouped');
 

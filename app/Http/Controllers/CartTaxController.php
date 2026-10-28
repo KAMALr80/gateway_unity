@@ -21,7 +21,8 @@ use Illuminate\Support\Collection;
  * client should ask for a state before checkout.
  *
  * Quotes `items` when sent (the app keeps its cart on the phone), else the account's server cart. Lines that
- * can't be ordered (gone, a group, out of stock, outside the user's catalog) are left out, as at checkout.
+ * can't be ordered (gone, a group, outside the user's catalog, out of stock unless backorders are allowed) are left
+ * out, as at checkout.
  */
 class CartTaxController extends Controller
 {
@@ -126,7 +127,7 @@ class CartTaxController extends Controller
 
         $query = Product::whereIn('id', $wanted->keys())
             ->where('is_active', true)
-            ->where('in_stock', true)
+            ->when(! CartItem::outOfStockAllowed(), fn ($q) => $q->where('in_stock', true))
             ->where('type', '!=', 'grouped');
 
         if (($scope = CatalogScope::ids()) !== null) {

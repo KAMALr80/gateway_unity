@@ -212,7 +212,7 @@ class CartController extends Controller
         if ($product->type === 'grouped') {
             return 'Please choose a specific variant of this product.';
         }
-        if (! $product->in_stock) {
+        if (! $product->in_stock && ! CartItem::outOfStockAllowed()) {
             return 'This product is out of stock.';
         }
 
@@ -220,8 +220,8 @@ class CartController extends Controller
     }
 
     /**
-     * Highest quantity allowed for a line. Availability is decided by `in_stock` (as at checkout);
-     * the ERP stock count only caps the quantity when it is a positive, managed number.
+     * Highest quantity allowed for a line. Availability is decided by `in_stock` (as at checkout, and only
+     * when backorders are off); the ERP stock count only caps the quantity when it is a positive, managed number.
      */
     private function maxQuantity(Product $product): int
     {
@@ -290,8 +290,10 @@ class CartController extends Controller
             ];
         }
 
+        // Out-of-stock lines count when they can be ordered (a backorder).
         $subtotal = $showPrices
-            ? round(collect($items)->where('in_stock', true)->sum(fn ($i) => $i['price'] * $i['quantity']), 2)
+            ? round(collect($items)->when(! CartItem::outOfStockAllowed(), fn ($lines) => $lines->where('in_stock', true))
+                ->sum(fn ($i) => $i['price'] * $i['quantity']), 2)
             : null;
 
         $payload = [

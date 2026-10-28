@@ -6,6 +6,8 @@
 
 ---
 
+> **What changed on 2026-10-28:** out-of-stock products can now be put in the cart (`POST /api/cart/items`, `PATCH`, `POST /api/cart/merge`) and ordered, as backorders. They still say `in_stock: false`, so show that, but don't block "Add to cart" or checkout for it. The cart's `subtotal` and `POST /api/cart/tax` now include those lines. Inactive products and groups are still refused.
+>
 > **What changed on 2026-10-27:** `GET /api/products?in_stock=false` now lists only out-of-stock products. It used to ignore `false` and list everything. Leave the parameter out to list both.
 >
 > **What changed on 2026-10-15** (website: Kamal; app: Ketul has the same list in his handoff)
@@ -1207,7 +1209,7 @@ All fields are optional.
 | `state` | string\|null | The state of the address being ordered to (max 100 characters), e.g. the checkout address's `state`. |
 | `address_id` | integer\|null | Instead of `state`: one of the user's saved addresses; its state is used. |
 
-Lines that can't be ordered (inactive, a group, out of stock, outside the user's catalog) are left out, as at checkout.
+Lines that can't be ordered (inactive, a group, outside the user's catalog) are left out, as at checkout. Out-of-stock lines are quoted, since they can be ordered.
 
 #### Response `200`
 
@@ -1444,7 +1446,7 @@ total      = line_total - discount_total + shipping_total + total_tax
 #### Notes
 
 - Prices are resolved server-side at placement time. Do not send unit prices — they are ignored
-- All items must be active (`is_active = true`) and in stock (`in_stock = true`). Any unavailable item in the list will reject the entire order
+- All items must be active (`is_active = true`) and not a group. Out-of-stock items (`in_stock = false`) are accepted as backorders; the ERP receives the order as a draft for staff. Any unavailable item in the list will reject the entire order
 - The order is dispatched to the ERP queue immediately after `201` is returned. `sync_status` will transition from `pending` → `syncing` → `synced` asynchronously
 - The initial `status` is always `pending`; the initial `payment_status` is always `due`
 - `total_tax` is `0` when the order is placed. The ERP adds the state tax when it receives the order, and the order's `total_tax` and `total` then become the ERP's. Show the amount from [POST /api/cart/tax](#post-apicarttax) at checkout

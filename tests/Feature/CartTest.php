@@ -202,6 +202,7 @@ test('a retried merge with the same merge id is applied only once', function () 
 });
 
 test('merge skips invalid, disabled and out of stock products and caps quantities to stock', function () {
+    config(['services.erp.allow_out_of_stock' => false]);
     $user     = cartUser();
     $limited  = cartProduct(['stock_quantity' => 3]);
     $disabled = cartProduct(['is_active' => false]);
@@ -232,6 +233,7 @@ test('quantity is capped to available stock when adding', function () {
 });
 
 test('unknown, disabled and out of stock products are rejected', function () {
+    config(['services.erp.allow_out_of_stock' => false]);
     $user = cartUser();
 
     $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => 999999, 'quantity' => 1])->assertStatus(422);
@@ -259,7 +261,8 @@ test('loading the cart drops products that were disabled or deleted and caps low
         ->and(CartItem::where('user_id', $user->id)->count())->toBe(2);
 });
 
-test('an item that went out of stock stays visible but flagged, and can be reduced but not increased', function () {
+test('with backorders off, an item that went out of stock stays visible but flagged, and can be reduced but not increased', function () {
+    config(['services.erp.allow_out_of_stock' => false]);
     $user    = cartUser();
     $product = cartProduct();
     $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => $product->id, 'quantity' => 3]);
@@ -271,6 +274,27 @@ test('an item that went out of stock stays visible but flagged, and can be reduc
 
     $this->actingAs($user, 'api')->patchJson("/api/cart/items/{$product->id}", ['quantity' => 1])->assertOk();
     $this->actingAs($user, 'api')->patchJson("/api/cart/items/{$product->id}", ['quantity' => 5])->assertStatus(422);
+});
+
+test('out of stock products can be carted, merged and changed, and count in the subtotal', function () {
+    $user    = cartUser();
+    $soldOut = cartProduct(['in_stock' => false, 'stock_quantity' => 0, 'regular_price' => '4.00']);
+
+    $res = $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => $soldOut->id, 'quantity' => 2])->assertOk();
+    expect(cartLine($res, $soldOut->id))->toMatchArray(['quantity' => 2, 'in_stock' => false, 'max_quantity' => CartItem::MAX_QUANTITY])
+        ->and($res->json('notices'))->toBe([])
+        ->and((float) $res->json('data.subtotal'))->toBe(8.0);
+
+    $this->actingAs($user, 'api')->patchJson("/api/cart/items/{$soldOut->id}", ['quantity' => 5])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.quantity', 5);
+
+    $other = cartProduct(['in_stock' => false]);
+    $merged = $this->actingAs($user, 'api')->postJson('/api/cart/merge', ['items' => [['product_id' => $other->id, 'quantity' => 1]]])->assertOk();
+    expect($merged->json('data.items'))->toHaveCount(2);
+
+    // Gone and groups are still refused.
+    $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => cartProduct(['is_active' => false, 'in_stock' => false])->id, 'quantity' => 1])->assertStatus(422);
 });
 
 test('prices always come from the catalog and follow price changes', function () {

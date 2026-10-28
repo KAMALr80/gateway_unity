@@ -65,10 +65,10 @@ it('never returns another account\'s order for a reused key', function () {
 
 it('does not remember a failed attempt, so a corrected retry with the same key works', function () {
     $headers = ['Idempotency-Key' => 'checkout-key-retry'];
-    $this->product->update(['in_stock' => false]);
+    $this->product->update(['is_active' => false]);
     $this->withToken($this->token)->withHeaders($headers)->postJson('/api/orders', idempotentOrder($this->product->id))->assertStatus(422);
 
-    $this->product->update(['in_stock' => true]);
+    $this->product->update(['is_active' => true]);
     $this->withToken($this->token)->withHeaders($headers)->postJson('/api/orders', idempotentOrder($this->product->id))->assertCreated();
     expect(Order::count())->toBe(1);
 });

@@ -87,11 +87,15 @@ it('quotes the server cart when no items are sent, leaving out what can\'t be or
     $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => taxProduct('VAR#1')->id, 'quantity' => 2]);
     $gone = taxProduct('9');
     $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => $gone->id, 'quantity' => 1]);
-    $gone->update(['in_stock' => false]);
+    $gone->update(['is_active' => false]);
+    $soldOut = taxProduct('10', 3.0, ['in_stock' => false]);
+    $this->actingAs($user, 'api')->postJson('/api/cart/items', ['product_id' => $soldOut->id, 'quantity' => 1]);
 
+    // The sold-out line is a backorder, so it is quoted; the deactivated one is not.
     $this->actingAs($user, 'api')->postJson('/api/cart/tax')
         ->assertOk()
-        ->assertJsonCount(1, 'data.items')
+        ->assertJsonCount(2, 'data.items')
+        ->assertJsonPath('data.items.1.product_id', $soldOut->id)
         ->assertJsonPath('data.total_tax', 1);
 });
 

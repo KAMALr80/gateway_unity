@@ -82,14 +82,25 @@ it('rejects the whole order when a grouped product is mixed with valid ones', fu
     Queue::assertNothingPushed();
 });
 
-it('rejects inactive, sold out and unknown products', function () {
-    foreach ([$this->inactive->id, $this->soldOut->id] as $id) {
-        placeEligibilityOrder($this, $this->user, [['product_id' => $id, 'quantity' => 1]])->assertUnprocessable();
-    }
+it('rejects inactive and unknown products', function () {
+    placeEligibilityOrder($this, $this->user, [['product_id' => $this->inactive->id, 'quantity' => 1]])->assertUnprocessable();
     placeEligibilityOrder($this, $this->user, [['product_id' => 999999, 'quantity' => 1]])->assertUnprocessable();
 
     expect(Order::count())->toBe(0);
     Queue::assertNothingPushed();
+});
+
+it('accepts a sold out product as a backorder', function () {
+    placeEligibilityOrder($this, $this->user, [['product_id' => $this->soldOut->id, 'quantity' => 3]])->assertCreated();
+
+    expect(Order::firstOrFail()->items()->first())->product_id->toBe($this->soldOut->id)->quantity->toBe(3);
+});
+
+it('rejects a sold out product when backorders are off', function () {
+    config(['services.erp.allow_out_of_stock' => false]);
+
+    placeEligibilityOrder($this, $this->user, [['product_id' => $this->soldOut->id, 'quantity' => 1]])->assertUnprocessable();
+    expect(Order::count())->toBe(0);
 });
 
 it('keeps a catalog-limited account inside its catalog', function () {

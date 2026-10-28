@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\User;
 use App\Services\CacheService;
 use App\Services\MediaThumbnails;
 use App\Support\CatalogScope;
@@ -23,7 +24,13 @@ class ProductController extends Controller
             'barcode' => ['nullable', 'string', 'max:191'],
             'featured' => ['nullable', 'boolean'],
             'best_seller' => ['nullable', 'boolean'],
+            'contact_id' => ['nullable', 'integer'],
         ]);
+
+        $taxCustomer = $this->taxCustomer($request);
+        if ($taxCustomer instanceof JsonResponse) {
+            return $taxCustomer;
+        }
 
         $showPrices = $this->canSeePrices();
         $scope = CatalogScope::ids();
@@ -56,7 +63,7 @@ class ProductController extends Controller
         $cached = $this->cache->getProductList($fingerprint);
 
         if ($cached) {
-            return response()->json($cached);
+            return response()->json($this->withTax($cached, $taxCustomer));
         }
 
         $query = Product::query()
@@ -207,11 +214,18 @@ class ProductController extends Controller
 
         $this->cache->putProductList($fingerprint, $data);
 
-        return response()->json($data);
+        return response()->json($this->withTax($data, $taxCustomer));
     }
 
     public function show(Request $request, int $id): JsonResponse
     {
+        $request->validate(['contact_id' => ['nullable', 'integer']]);
+
+        $taxCustomer = $this->taxCustomer($request);
+        if ($taxCustomer instanceof JsonResponse) {
+            return $taxCustomer;
+        }
+
         $showPrices = $this->canSeePrices();
         $withSiblings = filter_var($request->input('with_siblings', false), FILTER_VALIDATE_BOOLEAN);
 
@@ -226,7 +240,7 @@ class ProductController extends Controller
         $cached = $this->cache->getProduct($cacheKey);
 
         if ($cached) {
-            return response()->json($cached);
+            return response()->json($this->withTax($cached, $taxCustomer, list: false));
         }
 
         $product = Product::with([
@@ -263,7 +277,7 @@ class ProductController extends Controller
 
         $this->cache->putProduct($cacheKey, $data);
 
-        return response()->json($data);
+        return response()->json($this->withTax($data, $taxCustomer, list: false));
     }
 
     /** Also used by HomepageController, so homepage products match /api/products. */
@@ -323,6 +337,61 @@ class ProductController extends Controller
         }
 
         return $data;
+    }
+
+    /**
+     * ?contact_id= asks for each product's state tax for that customer. It has to be the signed-in, approved
+     * account's own ERP contact id (`erp_contact_id`): the tax tells their state and follows from their prices.
+     * Without it: null, and products come back as before.
+     */
+    private function taxCustomer(Request $request): User|JsonResponse|null
+    {
+        if (! $request->filled('contact_id')) {
+            return null;
+        }
+
+        $user = auth('api')->user();
+
+        if (! $user) {
+            return response()->json(['message' => 'Sign in to see tax.'], 401);
+        }
+        if ($user->approval_status !== 'approved') {
+            return response()->json(['message' => 'Your account is pending approval.'], 403);
+        }
+        if ($user->erp_contact_id === null || (string) $user->erp_contact_id !== (string) $request->input('contact_id')) {
+            return response()->json(['message' => 'contact_id must be your own account\'s erp_contact_id.'], 403);
+        }
+
+        return $user;
+    }
+
+    /**
+     * Adds `tax` to each product of a list (and `meta.tax`), or to a product and its children: the state tax the
+     * ERP would charge this customer (Product::taxFor), null when none. Done after the cache, which stays the same
+     * for everyone.
+     */
+    private function withTax(array $payload, ?User $customer, bool $list = true): array
+    {
+        if (! $customer) {
+            return $payload;
+        }
+
+        $products = $list ? $payload['data'] : array_merge([$payload], $payload['children'] ?? []);
+        $rules = Product::query()
+            ->whereIn('id', array_column($products, 'id'))
+            ->get(['id', 'tax_rule_id', 'tax_name', 'tax_state', 'tax_amount', 'tax_per_quantity'])
+            ->keyBy('id');
+        $add = fn (array $product) => $product + ['tax' => $rules->get($product['id'])?->taxFor($customer->state)];
+
+        if ($list) {
+            $payload['data'] = array_map($add, $payload['data']);
+            $payload['meta']['tax'] = ['contact_id' => $customer->erp_contact_id, 'state' => $customer->state];
+        } else {
+            $payload = $add($payload);
+            $payload['children'] = array_map($add, $payload['children'] ?? []);
+        }
+
+        return $payload;
     }
 
     public function canSeePrices(): bool

@@ -6,6 +6,8 @@
 
 ---
 
+> **Also on 2026-10-28: tax on product lists.** Add `contact_id` (the signed-in customer's `erp_contact_id`) to [`GET /api/products`](#get-apiproducts) or `GET /api/products/{id}` and each product gets `tax`: `{id, name, amount, per_quantity}` for that customer's state, or `null`. Without `contact_id`, products are unchanged. See the `tax` field below.
+>
 > **What changed on 2026-10-28:** out-of-stock products can now be put in the cart (`POST /api/cart/items`, `PATCH`, `POST /api/cart/merge`) and ordered, as backorders. They still say `in_stock: false`, so show that, but don't block "Add to cart" or checkout for it. The cart's `subtotal` and `POST /api/cart/tax` now include those lines. Inactive products and groups are still refused.
 >
 > **What changed on 2026-10-27:** `GET /api/products?in_stock=false` now lists only out-of-stock products. It used to ignore `false` and list everything. Leave the parameter out to list both.
@@ -583,6 +585,7 @@ By default, only top-level and grouped parent products are returned — child pr
 | `type` | string | — | Filter by product type (e.g. `simple`, `variable`, `grouped`). |
 | `in_stock` | boolean | — | `true`: only in-stock products. `false`: only out-of-stock ones. Unity sends some categories (CIGARETTES) as always in stock, so they never appear with `false`. Left out (or not a true/false value), both. `1`/`0` and `yes`/`no` work too. A group counts as in stock when one of its variations is; add `include_children=true` to list out-of-stock variations themselves. |
 | `search` | string | — | Full-text search across `name`, `sku`, and `description`, plus an exact match on any of the product's `barcodes` (same leading-0 rule as `barcode`). When `include_children` is `false`, a match on a child product returns the child's grouped parent instead. |
+| `contact_id` | integer | — | Adds `tax` to each product (and `meta.tax`): the state tax the ERP would charge this customer. It must be the signed-in, approved account's own `erp_contact_id` (from `GET /api/users/me`): `401` when signed out, `403` for a pending account or another contact, `422` when not a number. Left out: no `tax` key, as before. |
 | `barcode` | string | — | Products sold under exactly this code: their `sku` or one of their `barcodes`. For an all-digit code, the code with one `0` added in front and with one leading `0` removed also match, because some scanners add a 0 (a 12-digit UPC-A read as a 13-digit EAN-13). Several products may share a code; show them all for the user to choose. With `include_children=false`, a variation's code returns its group. Max 191 characters. |
 | `include_children` | boolean | `false` | When `false`, child products (those with a `parent_id`) are excluded from results. Pass `true` to include them. |
 | `sort` | string | `name_asc` | Sort order. Options: `price_asc`, `price_desc`, `newest`, `name_asc`. |
@@ -678,6 +681,7 @@ Price fields are `null` and `prices_visible` is `false`. All other fields are id
 | `type` | string | Product type (e.g. `simple`, `variable`, `grouped`). |
 | `parent_id` | integer\|null | For a variation (`variable`), the ID of its grouped product; `null` otherwise. |
 | `sku` | string\|null | Stock keeping unit. |
+| `tax` | object\|null | Only with `contact_id`. The state tax the ERP would charge this customer, `null` when none: `{"id": 5, "name": "GA vape tax", "amount": "0.50", "per_quantity": 1}`. `amount` is charged once per `per_quantity` units, so a line of `qty` pays `floor(qty / per_quantity) × amount` (with `per_quantity` 1, `qty × amount`). It comes from the rule Unity's POS would pick for the product (by category) and applies when the rule has no state or it is the customer's `state`. A group shows the tax of its from-price variation. It is a display value: the cart's [POST /api/cart/tax](#post-apicarttax) and the order use the ERP's live answer. The list's `meta.tax` is `{"contact_id": 77, "state": "Georgia"}`. |
 | `barcodes` | string[] | Every other code the product is sold under: from the ERP's `sku_1`, `sku_2` and `barcode_number`, and a variation's `sub_sku`, `barcode`, `barcode2` and `case_barcode2`. A group's ERP SKU is here too, because its `sku` is empty. Trimmed, never empty, each once. `[]` when there are none. |
 | `regular_price` | numeric\|null | Base price. `null` when `prices_visible` is `false`. |
 | `sale_price` | numeric\|null | Discounted price. `null` if no active sale, or if `prices_visible` is `false`. |
@@ -723,6 +727,7 @@ For child products, pass `?with_siblings=1` to include the `parent` object and t
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `with_siblings` | boolean | `false` | For child products: includes `parent` object and sibling `children[]` in the response. Has no effect on standalone products. |
+| `contact_id` | integer | — | As on the list: adds `tax` to the product and to each of its `children[]`. |
 
 #### Response `200` — standalone or grouped product
 

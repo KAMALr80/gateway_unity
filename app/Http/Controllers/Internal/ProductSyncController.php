@@ -33,6 +33,13 @@ class ProductSyncController extends Controller
             'products.*.images.*.is_primary' => ['sometimes', 'boolean'],
             // Strings or {code, source} objects; cleaned and de-duplicated in ProductBarcode::normalize().
             'products.*.barcodes'            => ['sometimes', 'nullable', 'array', 'max:50'],
+            // The state tax rule the ERP would apply (OrderTax::catalogTax); null: none.
+            'products.*.tax'                 => ['sometimes', 'nullable', 'array'],
+            'products.*.tax.id'              => ['required_with:products.*.tax', 'integer'],
+            'products.*.tax.amount'          => ['required_with:products.*.tax', 'numeric', 'min:0'],
+            'products.*.tax.per_quantity'    => ['sometimes', 'integer', 'min:1'],
+            'products.*.tax.name'            => ['sometimes', 'nullable', 'string', 'max:191'],
+            'products.*.tax.state'           => ['sometimes', 'nullable', 'string', 'max:100'],
         ]);
 
         $synced = 0;
@@ -63,7 +70,7 @@ class ProductSyncController extends Controller
 
                 $product = Product::updateOrCreate(
                     ['erp_product_id' => $data['erp_product_id']],
-                    [
+                    $this->taxColumns($data) + [
                         'parent_id'        => $parentId,
                         'category_id'      => $category?->id,
                         'sub_category_id'  => $subCategory?->id,
@@ -113,6 +120,24 @@ class ProductSyncController extends Controller
             'message' => "Synced {$synced} products",
             'errors'  => $errors,
         ]);
+    }
+
+    /** The tax columns when the ERP sent `tax` (null clears them); none when it didn't (an older module). */
+    private function taxColumns(array $data): array
+    {
+        if (! array_key_exists('tax', $data)) {
+            return [];
+        }
+
+        $tax = $data['tax'];
+
+        return [
+            'tax_rule_id'      => $tax['id'] ?? null,
+            'tax_name'         => isset($tax['name']) ? mb_substr(trim((string) $tax['name']), 0, 191) : null,
+            'tax_state'        => isset($tax['state']) && trim((string) $tax['state']) !== '' ? trim((string) $tax['state']) : null,
+            'tax_amount'       => $tax['amount'] ?? null,
+            'tax_per_quantity' => $tax === null ? null : (int) ($tax['per_quantity'] ?? 1),
+        ];
     }
 
     private function syncBarcodes(Product $product, array $barcodes): void

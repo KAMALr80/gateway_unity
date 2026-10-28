@@ -35,6 +35,11 @@ class Product extends Model
         'is_active',
         'attributes',
         'synced_at',
+        'tax_rule_id',
+        'tax_name',
+        'tax_state',
+        'tax_amount',
+        'tax_per_quantity',
     ];
 
     public function getSlugOptions(): SlugOptions
@@ -54,7 +59,32 @@ class Product extends Model
         'best_seller_rank' => 'integer',
         'attributes' => 'array',
         'synced_at' => 'datetime',
+        'tax_amount' => 'decimal:4',
+        'tax_per_quantity' => 'integer',
     ];
+
+    /**
+     * The state tax for a customer in this state, or null: {id, name, amount, per_quantity}, `amount` being the
+     * tax for every `per_quantity` units. The rule applies when it has no state or it is the customer's.
+     */
+    public function taxFor(?string $state): ?array
+    {
+        if ($this->tax_amount === null || (float) $this->tax_amount <= 0) {
+            return null;
+        }
+
+        $ruleState = trim((string) $this->tax_state);
+        if ($ruleState !== '' && strcasecmp($ruleState, trim((string) $state)) !== 0) {
+            return null;
+        }
+
+        return [
+            'id'           => $this->tax_rule_id,
+            'name'         => $this->tax_name,
+            'amount'       => number_format((float) $this->tax_amount, 2, '.', ''),
+            'per_quantity' => max(1, (int) $this->tax_per_quantity),
+        ];
+    }
 
     // Current active price — sale price if set, otherwise regular price
     public function getCurrentPriceAttribute(): string

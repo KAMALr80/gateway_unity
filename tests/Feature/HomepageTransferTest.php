@@ -298,6 +298,56 @@ it('refuses to export a client without a homepage, an invalid client, or a homep
     }
 });
 
+it('exports a homepage for another client, which then imports into that client and leaves the source alone', function () {
+    $source = hpSource();                                                       // client "unity"
+    $target = HomepageConfig::create(['client_key' => 'unity-app', 'label' => 'Unity App', 'is_active' => true, 'site_settings' => ['site_name' => 'Old app homepage']]);
+    $sourceBefore = hpFingerprint('unity');
+
+    $response = $this->actingAs($this->admin)->get("/admin/homepage/{$source['config']->id}/export?as=unity-app")->assertOk();
+    expect($response->headers->get('content-disposition'))->toContain('homepage-unity-app-from-unity-');
+    $zipPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'hp-test-as-'.bin2hex(random_bytes(6)).'.zip';
+    copy($response->baseResponse->getFile()->getPathname(), $zipPath);
+    $this->tmp[] = $zipPath;
+
+    $zip = new ZipArchive;
+    $zip->open($zipPath);
+    $manifest = json_decode($zip->getFromName('manifest.json'), true);
+    $content = json_decode($zip->getFromName('homepage.json'), true);
+    $readme = $zip->getFromName('README.txt');
+    $zip->close();
+    expect($manifest['client_key'])->toBe('unity-app')
+        ->and($content['homepage']['client_key'])->toBe('unity-app')
+        ->and($content['homepage']['label'])->toBe('Unity App')                // the target keeps its own name
+        ->and($content['homepage']['site_settings']['site_name'])->toBe('Unity Wholesale')
+        ->and($readme)->toContain('copied from the homepage of client unity');
+
+    [$validated, $done] = hpImport($this, $zipPath);
+    expect($validated->json('data.client_key'))->toBe('unity-app');
+    $done->assertOk();
+
+    $target->refresh();
+    expect($done->json('data.status'))->toBe('succeeded')
+        ->and($target->label)->toBe('Unity App')
+        ->and($target->site_settings['site_name'])->toBe('Unity Wholesale')
+        ->and($target->sections()->orderBy('sort_order')->pluck('title')->all())->toBe($source['config']->sections()->orderBy('sort_order')->pluck('title')->all())
+        ->and(hpFingerprint('unity'))->toBe($sourceBefore);                     // the source homepage did not change
+
+    // A client that does not exist here yet gets the key as its label; the same client is a normal export.
+    $other = app(HomepageExporter::class)->export('unity', 'unity-kiosk');
+    expect($other['manifest']['client_key'])->toBe('unity-kiosk')->and($other['filename'])->toStartWith('homepage-unity-kiosk-from-unity-');
+    $zip->open($other['path']);
+    expect(json_decode($zip->getFromName('homepage.json'), true)['homepage']['label'])->toBe('unity-kiosk');
+    $zip->close();
+    unlink($other['path']);
+    $same = app(HomepageExporter::class)->export('unity', 'unity');
+    expect($same['manifest']['client_key'])->toBe('unity')->and($same['filename'])->toStartWith('homepage-unity-2');
+    unlink($same['path']);
+
+    // Bad target keys are refused before anything is built.
+    $this->actingAs($this->admin)->getJson("/admin/homepage/{$source['config']->id}/export?as=Bad%20Key")->assertStatus(422);
+    $this->actingAs($this->admin)->getJson("/admin/homepage/{$source['config']->id}/export?as[]=x")->assertStatus(422);
+});
+
 it('serves the export download only to administrators', function () {
     $source = hpSource();
     $url = "/admin/homepage/{$source['config']->id}/export";
@@ -400,6 +450,40 @@ it('rejects invalid packages with specific blocking errors', function (string $l
         $c['homepage']['sections'][6]['items'][0]['desktop_image'] = ['asset' => null, 'external_url' => null];
     }, 'content.image_missing', true],
 ]);
+
+it('names the entry and explains the fix when an exported package was zipped again as a folder', function () {
+    hpSource();
+    $good = hpExport($this);
+    // Unzipped and zipped again as a folder (Windows "Send to → Compressed folder"): every file sits under "<folder>/".
+    $wrapped = tempnam(sys_get_temp_dir(), 'hpwrap').'.zip';
+    $in = new ZipArchive;
+    $in->open($good);
+    $out = new ZipArchive;
+    $out->open($wrapped, ZipArchive::CREATE);
+    $out->addEmptyDir('homepage-unity-web-export');
+    for ($i = 0; $i < $in->numFiles; $i++) {
+        $out->addFromString('homepage-unity-web-export/'.$in->getNameIndex($i), $in->getFromIndex($i));
+    }
+    $out->close();
+    $in->close();
+    $before = hpHomepageCounts();
+
+    $response = hpUpload($this, $wrapped)->assertStatus(422);
+
+    $error = collect($response->json('data.validation.errors'))->firstWhere('code', 'archive.unexpected_entry');
+    expect($error)->not->toBeNull()
+        ->and($error['path'])->toBe('file')
+        ->and($error['message'])->toContain('"homepage-unity-web-export/')
+        ->and($error['message'])->toContain('zip the files themselves rather than the folder')
+        ->and(hpHomepageCounts())->toBe($before);
+
+    // A stray file at the top level is named too, without the folder advice.
+    $stray = hpRepack($this, $good, function (&$files) {
+        $files['evil.php'] = '<?php echo 1;';
+    }, true);
+    $message = collect(hpUpload($this, $stray)->assertStatus(422)->json('data.validation.errors'))->firstWhere('code', 'archive.unexpected_entry')['message'];
+    expect($message)->toContain('"evil.php"')->not->toContain('rather than the folder');
+});
 
 it('refuses oversized, over-compressed and over-long archives', function () {
     hpSource();

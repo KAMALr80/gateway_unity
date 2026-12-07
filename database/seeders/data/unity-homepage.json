@@ -36,8 +36,10 @@
       { "label": "Novelty", "keywords": ["apparel", "bags", "detox", "kratom", "botanical", "mushroom", "hydroxy"] }
     ],
     "nav_links": [
+      { "label": "Feature Product", "url": "/featured" },
+      { "label": "Best Sellers", "url": "/best-sellers" },
       { "label": "New Arrivals", "url": "/new" },
-      { "label": "Contact Us", "url": "/about" },
+      { "label": "Contact Us", "url": "/contact" },
       { "label": "Registration", "url": "/register" }
     ],
     "footer_columns": [
@@ -59,7 +61,7 @@
           { "label": "Shop", "url": "/shop" },
           { "label": "Cart", "url": "/cart" },
           { "label": "My Orders", "url": "/orders" },
-          { "label": "Contacts", "url": "/about" },
+          { "label": "Contacts", "url": "/contact" },
           { "label": "About Us", "url": "/about" },
           { "label": "Terms & Condition", "url": "/terms-and-conditions" }
         ]

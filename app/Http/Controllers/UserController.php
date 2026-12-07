@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\UpdateUserRequest;
 use App\Models\User;
+use App\Support\CustomerPassword;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -79,7 +80,7 @@ class UserController extends Controller
     {
         $request->validate([
             'current_password'      => ['required', 'string'],
-            'password'              => ['required', 'string', 'min:8', 'confirmed', 'different:current_password'],
+            'password'              => [...CustomerPassword::rules(), 'different:current_password'],
             'password_confirmation' => ['required', 'string'],
         ]);
 

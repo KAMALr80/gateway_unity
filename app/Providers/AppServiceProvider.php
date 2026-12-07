@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Auth\JwtGuard;
 use App\Events\HomepageImported;
 use App\Events\HomepageRestored;
+use App\Models\EmailDelivery;
 use App\Models\HomepageConfig;
 use App\Models\HomepageSection;
 use App\Models\HomepageSectionItem;
@@ -13,6 +14,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
@@ -43,6 +45,22 @@ class AppServiceProvider extends ServiceProvider
         $this->configureJwtGuard();
         $this->configurePasswordResetLinks();
         $this->configureStorefrontRefresh();
+        $this->configureEmailDeliveryLog();
+    }
+
+    /**
+     * The emails sent straight away rather than through CustomerNotifier (the password reset link and the
+     * WooCommerce login details) get their "sent" row here. The queued customer emails record theirs themselves
+     * (Notifications\Concerns\SendsOnce), so they are left out to keep one row per email.
+     */
+    protected function configureEmailDeliveryLog(): void
+    {
+        Event::listen(function (NotificationSent $event) {
+            if ($event->channel !== 'mail' || method_exists($event->notification, 'afterSending')) {
+                return;
+            }
+            EmailDelivery::recordSent($event->notifiable, $event->notification);
+        });
     }
 
     /**
@@ -122,10 +140,21 @@ class AppServiceProvider extends ServiceProvider
         // Homepage import/export is admin-only and heavy: a few operations a minute per administrator.
         RateLimiter::for('homepage-transfer', fn (Request $request) => Limit::perMinute((int) config('homepage_transfer.rate_limit_per_minute'))->by((string) ($request->user()?->id ?? $request->ip())));
 
-        RateLimiter::for('api-token-refresh', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        // Newsletter sign-ups: a person signs up once; this stops a script filling the list.
+        RateLimiter::for('api-newsletter', fn (Request $request) => [
+            Limit::perMinute(5)->by($request->ip()),
+            Limit::perHour(30)->by($request->ip()),
+        ]);
+
+        RateLimiter::for('api-token-refresh',fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
 
         // Tax quotes ask the ERP live, so they get a tighter cap: enough for every cart open and quantity change.
         RateLimiter::for('api-cart-tax', fn (Request $request) => Limit::perMinute(30)->by(
+            (string) (auth('api')->id() ?? $request->ip())
+        ));
+
+        // Header search suggestions: the storefront waits for a pause in typing, so this only stops scripted use.
+        RateLimiter::for('api-search', fn (Request $request) => Limit::perMinute(120)->by(
             (string) (auth('api')->id() ?? $request->ip())
         ));
 

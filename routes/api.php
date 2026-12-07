@@ -7,6 +7,7 @@ use App\Http\Controllers\CartController;
 use App\Http\Controllers\CartTaxController;
 use App\Http\Controllers\HomepageController;
 use App\Http\Controllers\MediaThumbnailController;
+use App\Http\Controllers\NewsletterController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\CategoryController;
@@ -42,9 +43,14 @@ Route::get('/media/{id}/{hash}/{size}.webp', [MediaThumbnailController::class, '
     ->where(['hash' => '[a-f0-9]{20}', 'size' => '[0-9]{2,4}'])
     ->name('media.thumbnail');
 
+// Newsletter sign-up (#4): store only, public, rate limited. The subscriber list is admin-only (Admin → Newsletter).
+Route::post('/newsletter/subscribe', [NewsletterController::class, 'subscribe'])->middleware('throttle:api-newsletter');
+
 Route::middleware('auth.optional')->group(function () {
     Route::get('/homepage',        [HomepageController::class, 'show']);
     Route::get('/products',        [ProductController::class, 'index']);
+    // Before /products/{id}. Throttled: the header box asks as the customer types.
+    Route::get('/products/suggest', [ProductController::class, 'suggest'])->middleware('throttle:api-search');
     Route::get('/products/{id}',   [ProductController::class, 'show']);
     Route::get('/categories',      [CategoryController::class, 'index']);
     Route::get('/categories/{id}', [CategoryController::class, 'show']);

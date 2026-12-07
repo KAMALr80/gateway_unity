@@ -39,6 +39,9 @@ return [
     // app.frontend_url (FRONTEND_URL); the secret must equal REVALIDATE_SECRET on the storefront.
     'frontend' => [
         'revalidate_secret' => env('FRONTEND_REVALIDATE_SECRET'),
+        // The homepage config the storefront reads (its NEXT_PUBLIC_HOMEPAGE_CLIENT). Customer emails take the
+        // store name, phone and email from its site settings (App\Support\StoreContact).
+        'client_key' => env('FRONTEND_CLIENT_KEY', 'unity-web'),
     ],
 
     'erp' => [

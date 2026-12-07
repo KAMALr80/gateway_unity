@@ -20,6 +20,7 @@ function addressPayload(array $overrides = []): array
         'last_name'  => 'Doe',
         'address_1'  => '123 Main Street',
         'city'       => 'Springfield',
+        'state'      => 'Illinois',
         'postcode'   => '62701',
         'country'    => 'US',
     ], $overrides);

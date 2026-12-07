@@ -7,6 +7,7 @@ use App\Models\HomepageConfig;
 use App\Models\HomepageImport;
 use App\Services\HomepageTransfer\HomepageExporter;
 use App\Services\HomepageTransfer\HomepageImporter;
+use App\Services\HomepageTransfer\HomepageSchema;
 use App\Services\HomepageTransfer\HomepageTransferException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,9 +38,12 @@ class HomepageTransferController extends Controller
 
     public function export(Request $request, HomepageConfig $config): BinaryFileResponse|JsonResponse
     {
-        return $this->guard(function () use ($request, $config) {
-            $package = $this->exporter->export($config->client_key);
-            Log::info('homepage_transfer.exported', ['client' => $config->client_key, 'export' => $package['manifest']['export_id'], 'admin' => $request->user()->id, 'includes' => $package['manifest']['includes']]);
+        // ?as=<client key> exports this homepage for another client (e.g. the web homepage for the mobile app's client).
+        $data = $request->validate(['as' => ['nullable', 'string', 'max:64', 'regex:'.HomepageSchema::CLIENT_KEY_PATTERN]]);
+
+        return $this->guard(function () use ($request, $config, $data) {
+            $package = $this->exporter->export($config->client_key, $data['as'] ?? null);
+            Log::info('homepage_transfer.exported', ['client' => $config->client_key, 'as' => $package['manifest']['client_key'], 'export' => $package['manifest']['export_id'], 'admin' => $request->user()->id, 'includes' => $package['manifest']['includes']]);
 
             return response()->download($package['path'], $package['filename'], [
                 'Content-Type' => 'application/zip',

@@ -3,8 +3,10 @@
 use App\Http\Controllers\Admin\BrandController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\EmailController;
 use App\Http\Controllers\Admin\HomepageConfigController;
 use App\Http\Controllers\Admin\HomepageTransferController;
+use App\Http\Controllers\Admin\NewsletterController;
 use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\UserController;
@@ -34,6 +36,13 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'verified', 'admin']
 
     Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
     Route::get('orders/{order}', [OrderController::class, 'show'])->name('orders.show');
+
+    // Newsletter sign-ups (#4) and the email status page (#13, #14/#16, #39).
+    Route::get('newsletter', [NewsletterController::class, 'index'])->name('newsletter.index');
+    Route::get('newsletter/export', [NewsletterController::class, 'export'])->middleware('throttle:20,1')->name('newsletter.export');
+    Route::delete('newsletter/{subscriber}', [NewsletterController::class, 'destroy'])->whereNumber('subscriber')->middleware('throttle:60,1')->name('newsletter.destroy');
+    Route::get('emails', [EmailController::class, 'index'])->name('emails.index');
+    Route::post('emails/retry', [EmailController::class, 'retry'])->middleware('throttle:20,1')->name('emails.retry');
 
     Route::get('homepage', [HomepageConfigController::class, 'index'])->name('homepage.index');
     Route::get('homepage/create', [HomepageConfigController::class, 'create'])->name('homepage.create');

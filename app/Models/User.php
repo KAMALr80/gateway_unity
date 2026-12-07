@@ -3,7 +3,9 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Notifications\AccountApproved;
 use App\Notifications\WooLoginDetails;
+use App\Support\CustomerNotifier;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -86,6 +88,31 @@ class User extends Authenticatable implements JWTSubject
         }
 
         parent::sendPasswordResetNotification($token);
+    }
+
+    /**
+     * Sets the approval status from the admin panel. Approving is one conditional UPDATE, so of two requests (a
+     * double click, two admins) only the one that really changes the account sends the #13 "approved" email; an
+     * account that is already approved gets nothing. Approving again after a rejection sends it again.
+     * The ERP contact sync approves accounts directly and sends no email.
+     */
+    public function setApprovalStatus(string $status): void
+    {
+        if ($status !== 'approved') {
+            $this->update(['approval_status' => $status]);
+
+            return;
+        }
+
+        $changed = static::whereKey($this->getKey())
+            ->where(fn ($q) => $q->whereNull('approval_status')->orWhere('approval_status', '!=', 'approved'))
+            ->update(['approval_status' => 'approved']);
+
+        $this->refresh();
+
+        if ($changed === 1) {
+            CustomerNotifier::send($this, new AccountApproved);
+        }
     }
 
     public function getJWTIdentifier(): mixed

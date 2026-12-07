@@ -61,6 +61,16 @@ class CacheService
         Cache::put($versionedKey, $data, self::TTL_PRODUCTS);
     }
 
+    /**
+     * Data worked out from the product table (the brands in a category, sub-category counts, search suggestions).
+     * Keyed by the product version, so it is renewed whenever product lists are (a product sync, a brand change).
+     * Must not hold anything that differs per user: callers put prices and catalog scope in $key if they matter.
+     */
+    public function rememberForProducts(string $key, int $ttl, \Closure $compute): mixed
+    {
+        return Cache::remember('products:derived:'.$this->getProductVersion().':'.$key, $ttl, $compute);
+    }
+
     // -------------------------------------------------------
     // Categories
     // -------------------------------------------------------
@@ -141,6 +151,8 @@ class CacheService
     {
         Cache::forget(self::KEY_BRAND.$id);
         Cache::forget(self::KEY_BRAND_LIST);
+        // Product lists, the brands of a category and suggestions carry brand names and the active flag.
+        $this->invalidateProductLists();
     }
 
     public function invalidateAll(): void

@@ -5,17 +5,22 @@ namespace App\Http\Controllers;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
 use App\Models\DeletedAccount;
+use App\Models\EmailDelivery;
 use App\Models\User;
+use App\Notifications\AccountApplicationReceived;
+use App\Support\CustomerNotifier;
+use App\Support\CustomerPassword;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 
 class AuthController extends Controller
 {
     public function register(RegisterRequest $request): JsonResponse
     {
-        User::create([
+        $user = User::create([
             'name'            => $request->name,
             'email'           => $request->email,
             'password'        => $request->password,
@@ -23,6 +28,9 @@ class AuthController extends Controller
         ]);
 
         DeletedAccount::forget($request->email);
+
+        // #13: queued; a mail failure never turns a saved registration into an error.
+        CustomerNotifier::send($user, new AccountApplicationReceived);
 
         return response()->json([
             'message' => 'Registration successful. Your account is pending approval before you can log in.',
@@ -84,8 +92,15 @@ class AuthController extends Controller
 
         // Always return 200 to prevent user enumeration. A WooCommerce customer gets their login
         // details instead of a link (User::sendPasswordResetNotification).
+        // A mail failure must not change the answer either: a 500 for a registered address only would tell which
+        // addresses have an account. It is logged (no address, no token) and shown on the admin email status page.
         if ($user = User::findForLogin($request->email)) {
-            Password::broker()->sendResetLink(['email' => $user->email]);
+            try {
+                Password::broker()->sendResetLink(['email' => $user->email]);
+            } catch (\Throwable $e) {
+                EmailDelivery::recordFailedSend($user, $user->hasWooLogin() ? 'WooLoginDetails' : 'ResetPassword', $e);
+                Log::error('Password reset email could not be sent', ['user_id' => $user->id, 'error' => EmailDelivery::safeError($e)]);
+            }
         }
 
         return response()->json(['message' => 'If that email address is registered, a password reset link has been sent.']);
@@ -96,7 +111,7 @@ class AuthController extends Controller
         $request->validate([
             'token'                 => ['required', 'string'],
             'email'                 => ['required', 'email'],
-            'password'              => ['required', 'string', 'min:8', 'confirmed'],
+            'password'              => CustomerPassword::rules(),
             'password_confirmation' => ['required', 'string'],
         ]);
 

@@ -98,7 +98,14 @@ class HomepagePackageValidator
                 continue;
             }
             if (! preg_match(self::ENTRY_PATTERN, $name)) {
-                $this->error($result, 'archive.unexpected_entry', 'file', 'The archive contains an entry that is not allowed in a homepage package.');
+                // Name the entry, and explain the usual cause: an exported package that was unzipped and zipped again
+                // as a folder, which puts every file under "<folder>/".
+                $shown = mb_strimwidth(mb_scrub($name), 0, 120, '…');
+                $message = "The archive contains an entry that is not allowed in a homepage package: \"$shown\".";
+                if (str_contains(rtrim($name, '/'), '/') || str_ends_with($name, '/')) {
+                    $message .= ' The package files must be at the top of the ZIP: upload the exported ZIP unchanged, or zip the files themselves rather than the folder that holds them.';
+                }
+                $this->error($result, 'archive.unexpected_entry', 'file', $message);
 
                 return [];
             }

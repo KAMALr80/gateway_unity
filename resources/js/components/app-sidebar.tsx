@@ -3,6 +3,8 @@ import {
     Layers,
     LayoutGrid,
     LayoutTemplate,
+    Mail,
+    MailCheck,
     Package,
     ShoppingCart,
     Tag,
@@ -41,6 +43,8 @@ const adminNavItems: NavItem[] = [
     { title: 'Categories', href: adminRoutes.categories.index(), icon: Layers },
     { title: 'Brands', href: adminRoutes.brands.index(), icon: Tag },
     { title: 'Homepage', href: adminRoutes.homepage.index(), icon: LayoutTemplate },
+    { title: 'Newsletter', href: adminRoutes.newsletter.index(), icon: Mail },
+    { title: 'Emails', href: adminRoutes.emails.index(), icon: MailCheck },
 ];
 
 function AdminNav({ items }: { items: NavItem[] }) {

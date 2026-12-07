@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\ProductBarcode;
 use App\Models\User;
 use App\Services\CacheService;
 use App\Services\MediaThumbnails;
 use App\Support\CatalogScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class ProductController extends Controller
 {
@@ -24,8 +26,13 @@ class ProductController extends Controller
             'barcode' => ['nullable', 'string', 'max:191'],
             'featured' => ['nullable', 'boolean'],
             'best_seller' => ['nullable', 'boolean'],
+            'on_sale' => ['nullable', 'boolean'],
             'contact_id' => ['nullable', 'integer'],
+            // Ids only: an array or text here used to reach the query.
+            'category_id' => ['nullable', 'integer', 'min:1'],
+            'sub_category_id' => ['nullable', 'integer', 'min:1'],
         ]);
+        $brandIds = self::brandIds($request);
 
         $taxCustomer = $this->taxCustomer($request);
         if ($taxCustomer instanceof JsonResponse) {
@@ -42,11 +49,11 @@ class ProductController extends Controller
             $request->only([
                 'category_id',
                 'sub_category_id',
-                'brand_id',
                 'type',
                 'in_stock',
                 'featured',
                 'best_seller',
+                'on_sale',
                 'search',
                 'barcode',
                 'include_children',
@@ -55,6 +62,8 @@ class ProductController extends Controller
                 'page',
                 'ids',
             ]),
+            // Sorted and de-duplicated, so "2,1" and "1&2" share an entry.
+            ['brand_id' => $brandIds],
             ['prices' => $showPrices ? '1' : '0'],
             // A scoped user gets cache entries of their own, never the shared ones.
             ['scope' => CatalogScope::fingerprint($scope)]
@@ -83,8 +92,9 @@ class ProductController extends Controller
             $query->where('sub_category_id', $request->sub_category_id);
         }
 
-        if ($request->filled('brand_id')) {
-            $query->where('brand_id', $request->brand_id);
+        // One brand or several (?brand_id=3, ?brand_id=3,7 or ?brand_id[]=3&brand_id[]=7): products of any of them.
+        if ($brandIds !== null) {
+            $query->whereIn('brand_id', $brandIds);
         }
 
         $rawIds = $request->input('ids');
@@ -118,6 +128,15 @@ class ProductController extends Controller
             $query->where(function ($q) {
                 $q->where('is_featured', true)
                     ->orWhereIn('id', Product::query()->select('parent_id')->where('is_featured', true)->whereNotNull('parent_id'));
+            });
+        }
+
+        // The storefront's "Sale" page (?on_sale=1): a sale price below the regular price (Product::isOnSale(), the
+        // homepage's "on_sale" source). A variant on sale puts its parent on the page, as with featured.
+        if ($request->boolean('on_sale')) {
+            $query->where(function ($q) {
+                $q->where(fn ($p) => Product::constrainToOnSale($p))
+                    ->orWhereIn('id', Product::query()->select('parent_id')->whereNotNull('parent_id')->where(fn ($p) => Product::constrainToOnSale($p)));
             });
         }
 
@@ -215,6 +234,131 @@ class ProductController extends Controller
         $this->cache->putProductList($fingerprint, $data);
 
         return response()->json($this->withTax($data, $taxCustomer));
+    }
+
+    /** Suggestions returned for one search. */
+    public const SUGGEST_LIMIT = 8;
+
+    /**
+     * GET /api/products/suggest?q= — a few products for the header search box, matched on name, SKU or barcode.
+     *
+     * Deliberately light: id, name, SKU, brand and image only. No price for anyone (the box is shown to guests
+     * and buyers alike, and the list page still applies price visibility), no stock or ERP fields.
+     * A variation that matches suggests its group, as the product list does. The same products are listed by
+     * /shop?search=, except that the list also searches descriptions.
+     */
+    public function suggest(Request $request): JsonResponse
+    {
+        $validated = $request->validate(['q' => ['required', 'string', 'max:100']]);
+        $q = trim((string) preg_replace('/\s+/u', ' ', $validated['q']));
+        if (mb_strlen($q) < 2) {
+            return response()->json(['data' => [], 'query' => $q]);
+        }
+
+        $scope = CatalogScope::ids();
+        // The same for guests and buyers (no prices); a scoped user gets entries of their own.
+        $key = 'suggest:'.md5(mb_strtolower($q).'|'.CatalogScope::fingerprint($scope));
+        $data = $this->cache->rememberForProducts($key, 600, fn () => $this->suggestions($q, $scope));
+
+        return response()->json(['data' => $data, 'query' => $q]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function suggestions(string $q, ?array $scope): array
+    {
+        $escaped = addcslashes($q, '\\%_');
+        $contains = '%'.$escaped.'%';
+        $startsWith = $escaped.'%';
+        $codes = ProductBarcode::lookupCodes($q);
+
+        $codeHits = fn ($query) => $query->select('product_id')->from('product_barcodes')->whereIn('code', $codes);
+
+        // Matching products (variations included), best first: exact code, then name starting with the text, then the rest.
+        $candidates = Product::query()
+            ->where('is_active', true)
+            ->where(function ($m) use ($contains, $codes, $codeHits) {
+                $m->where('name', 'like', $contains)->orWhere('sku', 'like', $contains);
+                if ($codes !== []) {
+                    // A scanned code with or without its leading 0, as the list search does.
+                    $m->orWhereIn('sku', $codes)->orWhereIn('id', $codeHits);
+                }
+            });
+        if ($scope !== null) {
+            CatalogScope::restrictProducts($candidates, $scope);
+        }
+
+        $exact = $codes === []
+            ? '0 = 1'
+            : '(sku IN ('.implode(',', array_fill(0, count($codes), '?')).') OR id IN (SELECT product_id FROM product_barcodes WHERE code IN ('.implode(',', array_fill(0, count($codes), '?')).')))';
+        $candidates->orderByRaw("CASE WHEN {$exact} THEN 0 WHEN name LIKE ? THEN 1 ELSE 2 END", [...$codes, ...$codes, $startsWith])
+            ->orderBy('name')
+            ->limit(60);
+
+        // Each hit counts for the product that is listed: a variation for its group.
+        $topIds = $candidates->get(['id', 'parent_id'])
+            ->map(fn ($p) => (int) ($p->parent_id ?? $p->id))
+            ->unique()
+            ->values();
+        if ($topIds->isEmpty()) {
+            return [];
+        }
+
+        $tops = Product::query()
+            ->with(['brand', 'primaryImage'])
+            ->where('is_active', true)
+            ->whereNull('parent_id')
+            ->whereIn('id', $topIds->all());
+        if ($scope !== null) {
+            CatalogScope::restrictProducts($tops, $scope);
+        }
+        $byId = $tops->get()->keyBy('id');
+
+        return $topIds
+            ->map(fn (int $id) => $byId->get($id))
+            ->filter()
+            ->take(self::SUGGEST_LIMIT)
+            ->map(fn (Product $p) => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'brand' => $p->brand?->name,
+                'image' => $p->primaryImage?->public_url,
+                'image_variants' => $this->thumbnails->variantsFor($p->primaryImage),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /** Most brands a list can be filtered by at once. */
+    public const MAX_BRANDS = 50;
+
+    /**
+     * The brand ids asked for: null when none, else a sorted list of distinct ids. Accepts one id, a comma list or
+     * an array. Anything that is not a positive whole number is a 422.
+     *
+     * @return list<int>|null
+     */
+    public static function brandIds(Request $request): ?array
+    {
+        $raw = $request->input('brand_id');
+        if ($raw === null || $raw === '' || $raw === []) {
+            return null;
+        }
+
+        $parts = collect(is_array($raw) ? $raw : explode(',', (string) $raw))
+            ->map(fn ($part) => is_scalar($part) ? trim((string) $part) : null)
+            ->filter(fn ($part) => $part !== '');
+
+        if ($parts->contains(fn ($part) => $part === null || ! ctype_digit($part) || (int) $part < 1 || strlen($part) > 18)) {
+            throw ValidationException::withMessages(['brand_id' => 'brand_id must be one or more brand ids.']);
+        }
+
+        $ids = $parts->map(fn ($part) => (int) $part)->unique()->sort()->values();
+        if ($ids->count() > self::MAX_BRANDS) {
+            throw ValidationException::withMessages(['brand_id' => 'Choose at most '.self::MAX_BRANDS.' brands.']);
+        }
+
+        return $ids->isEmpty() ? null : $ids->all();
     }
 
     public function show(Request $request, int $id): JsonResponse

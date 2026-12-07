@@ -98,7 +98,11 @@ class UserController extends Controller
             'is_admin'        => 'boolean',
         ]);
 
+        // The status goes through setApprovalStatus, which sends the "approved" email (#13) only on a real change.
+        $status = $data['approval_status'];
+        unset($data['approval_status']);
         $user->update($data);
+        $user->setApprovalStatus($status);
 
         return redirect()->route('admin.users.show', $user)->with('success', 'User updated.');
     }
@@ -109,7 +113,7 @@ class UserController extends Controller
             'approval_status' => 'required|in:pending,approved,rejected',
         ]);
 
-        $user->update(['approval_status' => $request->approval_status]);
+        $user->setApprovalStatus($request->approval_status);
 
         return back()->with('success', 'Status updated.');
     }

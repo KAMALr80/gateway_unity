@@ -2,6 +2,7 @@
 
 namespace App\Services\HomepageTransfer;
 
+use App\Models\HomepageConfig;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -26,11 +27,24 @@ class HomepageExporter
 
     public function __construct(private readonly HomepageSnapshot $snapshot) {}
 
-    /** @return array{path: string, filename: string, manifest: array} A temporary file the caller must delete. */
-    public function export(string $clientKey): array
+    /**
+     * $asClientKey writes the package for another client (for example the web homepage as "unity-app", to give the
+     * mobile app the same homepage): the package carries that client key, and the target's own label when that client
+     * already exists here. The content is otherwise identical, and the checksums cover the package as written, so it
+     * validates and imports like any other package (on this Gateway or another one).
+     *
+     * @return array{path: string, filename: string, manifest: array} A temporary file the caller must delete.
+     */
+    public function export(string $clientKey, ?string $asClientKey = null): array
     {
         if (! preg_match(HomepageSchema::CLIENT_KEY_PATTERN, $clientKey)) {
             throw new HomepageTransferException('export.client', 'A valid homepage client is required.', 422);
+        }
+        if ($asClientKey === $clientKey) {
+            $asClientKey = null;
+        }
+        if ($asClientKey !== null && ! preg_match(HomepageSchema::CLIENT_KEY_PATTERN, $asClientKey)) {
+            throw new HomepageTransferException('export.target_client', 'The client to export for is not a valid client key.', 422);
         }
 
         $portable = $this->snapshot->portable($clientKey, strict: true);
@@ -41,6 +55,11 @@ class HomepageExporter
 
         ['state' => $state, 'assets' => $assets, 'warnings' => $warnings] = $portable;
         ksort($assets);
+
+        if ($asClientKey !== null) {
+            $state['client_key'] = $asClientKey;
+            $state['label'] = HomepageConfig::where('client_key', $asClientKey)->value('label') ?: $asClientKey;
+        }
 
         $content = [
             'schema_version' => (int) config('homepage_transfer.schema_version'),
@@ -69,7 +88,7 @@ class HomepageExporter
             'compatibility' => ['importer_schema_versions' => [(int) config('homepage_transfer.schema_version')]],
         ];
         $manifestJson = Canonical::json($manifest, pretty: true);
-        $readme = $this->readme($manifest);
+        $readme = $this->readme($manifest, $asClientKey !== null ? $clientKey : null);
 
         $checksums = [
             'algorithm' => 'sha256',
@@ -104,7 +123,9 @@ class HomepageExporter
             throw new HomepageTransferException('export.zip', 'The package could not be written.', 500);
         }
 
-        return ['path' => $path, 'filename' => "homepage-{$state['client_key']}-".Carbon::now('UTC')->format('Ymd-His').'.zip', 'manifest' => $manifest];
+        $name = $asClientKey !== null ? "homepage-{$asClientKey}-from-{$clientKey}" : "homepage-{$state['client_key']}";
+
+        return ['path' => $path, 'filename' => "$name-".Carbon::now('UTC')->format('Ymd-His').'.zip', 'manifest' => $manifest];
     }
 
     private function addText(ZipArchive $zip, string $name, string $contents): void
@@ -144,12 +165,12 @@ class HomepageExporter
         ];
     }
 
-    private function readme(array $manifest): string
+    private function readme(array $manifest, ?string $sourceClientKey = null): string
     {
         return implode("\n", [
             'Gateway homepage package',
             '',
-            "Client:  {$manifest['client_key']}",
+            "Client:  {$manifest['client_key']}".($sourceClientKey !== null ? " (copied from the homepage of client {$sourceClientKey})" : ''),
             "Schema:  {$manifest['schema_version']}",
             "Export:  {$manifest['export_id']} at {$manifest['exported_at']}",
             '',

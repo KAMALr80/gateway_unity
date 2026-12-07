@@ -97,6 +97,12 @@ class Product extends Model
         return ! is_null($this->sale_price) && $this->sale_price < $this->regular_price;
     }
 
+    /** The query form of isOnSale(): a sale price below the regular price. */
+    public static function constrainToOnSale(\Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder $query): void
+    {
+        $query->whereNotNull('sale_price')->whereColumn('sale_price', '<', 'regular_price');
+    }
+
     public function parent(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'parent_id');

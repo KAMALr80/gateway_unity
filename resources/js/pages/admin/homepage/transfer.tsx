@@ -161,7 +161,7 @@ function ProblemList({
 
     return (
         <div
-            className={`rounded-lg border p-4 ${tone === 'error' ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'}`}
+            className={`rounded-lg border p-4 ${tone === 'error' ? 'border-red-200 bg-red-50 text-red-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}
         >
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
                 {tone === 'error' ? (
@@ -174,7 +174,7 @@ function ProblemList({
             <ul className="space-y-1 text-sm">
                 {items.slice(0, 50).map((item, index) => (
                     <li key={index}>
-                        <span className="font-mono text-xs text-muted-foreground">
+                        <span className="font-mono text-xs opacity-70">
                             {item.path}
                         </span>{' '}
                         — {item.message}
@@ -280,6 +280,77 @@ function Preview({ transfer }: { transfer: Transfer }) {
                     )}
                 </div>
             )}
+        </div>
+    );
+}
+
+/**
+ * Export one client's homepage as a package for another client (for example the web homepage for the mobile app's
+ * client). The package is written for the target from the start, so it validates and imports like any other package;
+ * importing it replaces the target's homepage (with a backup and rollback, as usual).
+ */
+function ExportAs({ configs }: { configs: Config[] }) {
+    const [from, setFrom] = useState(configs[0].id);
+    const [target, setTarget] = useState(configs[1].client_key);
+    const source = configs.find((c) => c.id === from);
+    const same = source?.client_key === target;
+    const selectClass =
+        'h-9 rounded-md border border-input bg-background px-2 text-sm';
+
+    return (
+        <div className="mt-4 border-t pt-4">
+            <p className="mb-2 text-sm font-medium">
+                Export a homepage for another client
+            </p>
+            <p className="mb-3 text-sm text-muted-foreground">
+                The package gets the chosen client's key, so it can be imported
+                into that client (here or on another Gateway). Importing it
+                replaces that client's homepage; a backup is kept for rollback.
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+                <label className="flex flex-col gap-1 text-sm">
+                    From
+                    <select
+                        className={selectClass}
+                        value={from}
+                        onChange={(e) => setFrom(Number(e.target.value))}
+                    >
+                        {configs.map((c) => (
+                            <option key={c.id} value={c.id}>
+                                {c.label} ({c.client_key})
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                    For client
+                    <select
+                        className={selectClass}
+                        value={target}
+                        onChange={(e) => setTarget(e.target.value)}
+                    >
+                        {configs.map((c) => (
+                            <option key={c.id} value={c.client_key}>
+                                {c.label} ({c.client_key})
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                {same ? (
+                    <Button variant="outline" disabled>
+                        <Download className="h-4 w-4" /> Choose another client
+                    </Button>
+                ) : (
+                    <Button variant="outline" asChild>
+                        <a
+                            href={`/admin/homepage/${from}/export?as=${encodeURIComponent(target)}`}
+                        >
+                            <Download className="h-4 w-4" /> Export{' '}
+                            {source?.client_key} for {target}
+                        </a>
+                    </Button>
+                )}
+            </div>
         </div>
     );
 }
@@ -419,7 +490,7 @@ export default function HomepageTransfer({
 
                 {message && (
                     <div
-                        className={`rounded-lg border p-3 text-sm ${message.tone === 'ok' ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}
+                        className={`rounded-lg border p-3 text-sm ${message.tone === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'}`}
                     >
                         {message.text}
                     </div>
@@ -446,6 +517,7 @@ export default function HomepageTransfer({
                             </Button>
                         ))}
                     </div>
+                    {configs.length > 1 && <ExportAs configs={configs} />}
                 </section>
 
                 <section className="rounded-xl border p-5">

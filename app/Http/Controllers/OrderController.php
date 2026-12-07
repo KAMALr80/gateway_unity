@@ -7,7 +7,9 @@ use App\Jobs\SendOrderToErp;
 use App\Models\CartItem;
 use App\Models\Order;
 use App\Models\Product;
+use App\Notifications\OrderReceived;
 use App\Services\ErpOrderService;
+use App\Support\CustomerNotifier;
 use App\Services\SequenceService;
 use App\Support\CatalogScope;
 use Illuminate\Http\JsonResponse;
@@ -224,6 +226,11 @@ class OrderController extends Controller
                 'error'    => $e->getMessage(),
             ]);
         }
+
+        // #39: "Order received", queued now that the order is committed. A failed order never gets here, and a replay
+        // with the same Idempotency-Key returns the saved order in store() without coming here again. It goes to the
+        // account's email, not the billing email typed at checkout. A mail failure is logged, not reported.
+        CustomerNotifier::send($user, new OrderReceived($order), ['order_id' => $order->id]);
 
         return response()->json([
             'message' => 'Order placed successfully',

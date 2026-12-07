@@ -9,14 +9,14 @@ use Illuminate\Console\Command;
 /** Writes the homepage package of one client to a file. Read-only: nothing in the database or storage changes. */
 class ExportHomepage extends Command
 {
-    protected $signature = 'homepage:export {client : The homepage client key, e.g. unity} {--output= : Where to write the ZIP (default: current directory)}';
+    protected $signature = 'homepage:export {client : The homepage client key, e.g. unity} {--output= : Where to write the ZIP (default: current directory)} {--as= : Export it for another client key, e.g. unity-app}';
 
     protected $description = 'Export one client\'s homepage as a portable package (for import on another Gateway)';
 
     public function handle(HomepageExporter $exporter): int
     {
         try {
-            $package = $exporter->export((string) $this->argument('client'));
+            $package = $exporter->export((string) $this->argument('client'), $this->option('as') ?: null);
         } catch (HomepageTransferException $e) {
             $this->error($e->getMessage());
 

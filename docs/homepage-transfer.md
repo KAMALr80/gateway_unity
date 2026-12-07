@@ -51,10 +51,19 @@ There is no public or token-based import endpoint.
 3. Tick the confirmation and *Confirm import*.
 4. **History and backups** lists every validation, import and rollback with its status, checks and a *Roll back* button.
 
+**Copying a homepage to another client** (for example the web homepage `unity-web` to the mobile app's `unity-app`):
+under *Export a homepage for another client*, choose **From** and **For client**, then click *Export … for …*
+(`GET /admin/homepage/{config}/export?as=<client key>`).
+- The package is written for the target client. Its `client_key` is the target's, and its label is the target's own label, or the key if that client does not exist here yet. The content is otherwise the source's.
+- The checksums cover the package as written, so it validates and imports like any export, here or on another Gateway. The manifest format is unchanged.
+- Importing it replaces the target's homepage, with the usual backup and rollback. The source homepage is not changed.
+- Do **not** edit `client_key` inside an exported ZIP by hand. The checksums reject an edited package, and re-zipping an extracted folder puts the files under a folder, which is refused too.
+
 ### Command line (export only)
 
 ```bash
 php artisan homepage:export unity --output=/path/to/homepage-unity.zip
+php artisan homepage:export unity-web --as=unity-app    # the web homepage, packaged for the unity-app client
 ```
 
 Read-only; refuses to overwrite an existing file.

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Category;
+use App\Models\Product;
 use App\Services\CacheService;
 use App\Support\CatalogScope;
 use Illuminate\Http\JsonResponse;
@@ -16,7 +17,7 @@ class CategoryController extends Controller
         $cached = $this->cache->getCategories();
 
         if ($cached) {
-            return response()->json($this->scoped($cached));
+            return response()->json($this->withCounts($this->scoped($cached)));
         }
 
         $categories = Category::query()
@@ -32,7 +33,7 @@ class CategoryController extends Controller
 
         $this->cache->putCategories($data);
 
-        return response()->json($this->scoped($data));
+        return response()->json($this->withCounts($this->scoped($data)));
     }
 
     /**
@@ -68,7 +69,7 @@ class CategoryController extends Controller
         $cached = $this->cache->getCategory($id);
 
         if ($cached) {
-            return response()->json($cached);
+            return response()->json($this->withChildCounts($cached, $id));
         }
 
         $category = Category::with(['parent', 'children', 'primaryImage'])
@@ -79,7 +80,59 @@ class CategoryController extends Controller
 
         $this->cache->putCategory($id, $data);
 
-        return response()->json($data);
+        return response()->json($this->withChildCounts($data, $id));
+    }
+
+    /** Adds products_count to every sub-category of the tree. */
+    private function withCounts(array $data): array
+    {
+        $counts = $this->subCategoryCounts();
+        $data['data'] = array_map(fn (array $category) => $this->withChildCounts($category, $category['id'], $counts), $data['data']);
+
+        return $data;
+    }
+
+    /**
+     * Adds products_count to each sub-category of one category: how many products /api/products lists for
+     * ?category_id={parent}&sub_category_id={child}. The storefront only offers sub-categories that have products.
+     */
+    private function withChildCounts(array $category, int $parentId, ?array $counts = null): array
+    {
+        $counts ??= $this->subCategoryCounts();
+        $category['children'] = array_map(
+            fn (array $child) => ['products_count' => $counts[$parentId.':'.$child['id']] ?? 0] + $child,
+            $category['children'] ?? []
+        );
+
+        return $category;
+    }
+
+    /**
+     * Listed products per "category:sub-category" pair. Worked out from the products and renewed with product
+     * lists (not with the 24-hour category cache). Live for a scoped user, whose hidden products must not count.
+     *
+     * @return array<string, int>
+     */
+    private function subCategoryCounts(): array
+    {
+        $scope = CatalogScope::ids();
+        $compute = function () use ($scope) {
+            $query = Product::query()
+                ->where('is_active', true)
+                ->whereNull('parent_id')
+                ->whereNotNull('sub_category_id');
+            if ($scope !== null) {
+                CatalogScope::restrictProducts($query, $scope);
+            }
+
+            return $query->groupBy('category_id', 'sub_category_id')
+                ->selectRaw('category_id, sub_category_id, COUNT(*) as aggregate')
+                ->get()
+                ->mapWithKeys(fn ($row) => [$row->category_id.':'.$row->sub_category_id => (int) $row->aggregate])
+                ->all();
+        };
+
+        return $scope !== null ? $compute() : $this->cache->rememberForProducts('subcategory-counts', CacheService::TTL_PRODUCTS, $compute);
     }
 
     private function formatCategory(Category $category, bool $detailed = false): array

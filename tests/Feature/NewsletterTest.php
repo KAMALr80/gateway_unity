@@ -228,14 +228,19 @@ it('reads the dates in the admin\'s time zone', function () {
     $admin = User::factory()->create(['is_admin' => true, 'approval_status' => 'approved']);
     datedSubscribers();
 
-    // 6 Dec 20:00 UTC is already 7 Dec in India; 7 Dec 23:59 UTC is 8 Dec there.
-    $india = $this->actingAs($admin)->get('/admin/newsletter?from=2026-12-07&to=2026-12-07&tz=Asia/Kolkata')->assertOk();
+    // India (+330 minutes): 6 Dec 20:00 UTC is already 7 Dec there; 7 Dec 23:59 UTC is 8 Dec there.
+    $india = $this->actingAs($admin)->get('/admin/newsletter?from=2026-12-07&to=2026-12-07&from_offset=330&to_offset=330')->assertOk();
     expect(listedEmails($india))->toBe(['dec6-late@example.com']);
+    $india->assertInertia(fn ($page) => $page->where('filters.from_offset', '330')->where('filters.to_offset', '330'));
 
-    // Chrome in India names the zone "Asia/Calcutta" (an old alias); it must work the same.
-    $calcutta = $this->get('/admin/newsletter?from=2026-12-07&to=2026-12-07&tz=Asia/Calcutta')->assertOk()->assertSessionHasNoErrors();
-    expect(listedEmails($calcutta))->toBe(['dec6-late@example.com']);
-    $this->get('/admin/newsletter/export?from=2026-12-07&tz=Asia/Calcutta')->assertOk();
+    // New York in winter (-300): 6 Dec there runs from 6 Dec 05:00 to 7 Dec 04:59 UTC.
+    $newYork = $this->get('/admin/newsletter?from=2026-12-06&to=2026-12-06&from_offset=-300&to_offset=-300')->assertOk();
+    expect(listedEmails($newYork))->toBe(['dec6-early@example.com', 'dec6-late@example.com']);
+
+    // The export reads the same offsets. Only numbers are sent, so no server zone data is needed (Ubuntu's PHP,
+    // as on GitHub Actions, does not know names such as "Asia/Calcutta" that Chrome in India reports).
+    $csv = $this->get('/admin/newsletter/export?from=2026-12-07&to=2026-12-07&from_offset=330&to_offset=330')->assertOk()->streamedContent();
+    expect($csv)->toContain('dec6-late@example.com')->not->toContain('dec7-shop@example.com');
 });
 
 it('rejects an impossible date range on the list and on the export', function () {
@@ -244,7 +249,8 @@ it('rejects an impossible date range on the list and on the export', function ()
     $this->actingAs($admin)->from('/admin/newsletter')->get('/admin/newsletter?from=2026-12-08&to=2026-12-07')
         ->assertSessionHasErrors(['to' => 'The "To" date cannot be before the "From" date.']);
     $this->actingAs($admin)->get('/admin/newsletter?from=07/12/2026')->assertSessionHasErrors('from');
-    $this->actingAs($admin)->get('/admin/newsletter?from=2026-12-07&tz=Mars/Olympus')->assertSessionHasErrors('tz');
+    $this->actingAs($admin)->get('/admin/newsletter?from=2026-12-07&from_offset=900')->assertSessionHasErrors('from_offset');
+    $this->actingAs($admin)->get('/admin/newsletter?from=2026-12-07&from_offset=abc')->assertSessionHasErrors('from_offset');
 
     // The export answers with the message, not with a redirect that would be saved as the "CSV".
     $bad = $this->actingAs($admin)->get('/admin/newsletter/export?from=2026-12-08&to=2026-12-07');

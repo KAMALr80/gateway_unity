@@ -24,7 +24,6 @@ class NewsletterController extends Controller
         'from.date_format' => 'Choose a valid "From" date.',
         'to.date_format' => 'Choose a valid "To" date.',
         'to.after_or_equal' => 'The "To" date cannot be before the "From" date.',
-        'tz.timezone' => 'Unknown time zone.',
     ];
 
     public function index(Request $request)
@@ -49,7 +48,8 @@ class NewsletterController extends Controller
                 'search' => $data['search'] ?? null,
                 'from' => $data['from'] ?? null,
                 'to' => $data['to'] ?? null,
-                'tz' => $data['tz'] ?? null,
+                'from_offset' => $data['from_offset'] ?? null,
+                'to_offset' => $data['to_offset'] ?? null,
                 'per_page' => $data['per_page'] ?? null,
             ]),
         ]);
@@ -127,15 +127,18 @@ class NewsletterController extends Controller
             'search' => ['nullable', 'string', 'max:254'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
-            // The admin's browser time zone, so "from 7 Dec" means 7 Dec as the dates on screen show it. Old names
-            // count too: Chrome in India reports "Asia/Calcutta", which PHP lists only among the backward-compatible ones.
-            'tz' => ['nullable', 'string', 'timezone:all_with_bc'],
+            // The admin's distance from UTC in minutes (India +330, New York -300 or -240), measured by the browser
+            // at the start of "from" and the end of "to", so "from 7 Dec" means 7 Dec as the dates on screen show
+            // it, daylight saving included. A number, not a zone name: the browser reports names such as
+            // "Asia/Calcutta" that servers using the system zone data (Ubuntu) do not know.
+            'from_offset' => ['nullable', 'integer', 'between:-840,840'],
+            'to_offset' => ['nullable', 'integer', 'between:-840,840'],
         ];
     }
 
     /**
      * Search (case-insensitive, % and _ taken literally) and an inclusive date range. Each date is a whole day in
-     * the admin's time zone (UTC without one), converted to UTC for the query.
+     * the admin's time (UTC without an offset), converted to UTC for the query.
      */
     private static function filtered(array $data): Builder
     {
@@ -144,12 +147,14 @@ class NewsletterController extends Controller
             $query->where('email', 'like', '%'.addcslashes(mb_strtolower($search), '\\%_').'%');
         }
 
-        $tz = $data['tz'] ?? 'UTC';
+        // Midnight local = midnight UTC minus the offset (India, +330: 7 Dec 00:00 IST = 6 Dec 18:30 UTC).
         if (! empty($data['from'])) {
-            $query->where('subscribed_at', '>=', Carbon::createFromFormat('Y-m-d', $data['from'], $tz)->startOfDay()->utc());
+            $start = Carbon::createFromFormat('Y-m-d', $data['from'], 'UTC')->startOfDay()->subMinutes((int) ($data['from_offset'] ?? 0));
+            $query->where('subscribed_at', '>=', $start);
         }
         if (! empty($data['to'])) {
-            $query->where('subscribed_at', '<=', Carbon::createFromFormat('Y-m-d', $data['to'], $tz)->endOfDay()->utc());
+            $end = Carbon::createFromFormat('Y-m-d', $data['to'], 'UTC')->endOfDay()->subMinutes((int) ($data['to_offset'] ?? 0));
+            $query->where('subscribed_at', '<=', $end);
         }
 
         return $query;

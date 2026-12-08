@@ -50,12 +50,19 @@ interface Filters extends Record<string, string | number | undefined> {
     search?: string;
     from?: string;
     to?: string;
-    tz?: string;
+    from_offset?: string | number;
+    to_offset?: string | number;
     per_page?: string;
 }
 
-/** The admin's time zone: a date range means whole days as this page shows them. */
-const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/**
+ * Minutes east of UTC at that local date and time (India +330, New York -300 or -240 in summer), so a date range
+ * means whole days as this page shows them. Sent as a number, not a zone name: browsers report names such as
+ * "Asia/Calcutta" that servers using the system zone data (Ubuntu) do not know.
+ */
+function offsetAt(date: string, time: string): number {
+    return -new Date(`${date}T${time}`).getTimezoneOffset();
+}
 
 /** Today in the admin's time zone as yyyy-mm-dd, the latest date the pickers offer. */
 function todayIso(): string {
@@ -68,7 +75,13 @@ function todayIso(): string {
 function exportQuery(filters: Filters): Record<string, string> {
     const query: Record<string, string> = {};
 
-    for (const key of ['search', 'from', 'to', 'tz'] as const) {
+    for (const key of [
+        'search',
+        'from',
+        'to',
+        'from_offset',
+        'to_offset',
+    ] as const) {
         const value = filters[key];
 
         if (value) {
@@ -156,7 +169,12 @@ export default function NewsletterIndex({
             ...next,
             page: 1,
         };
-        query.tz = query.from || query.to ? browserTimeZone() : undefined;
+        query.from_offset = query.from
+            ? offsetAt(String(query.from), '00:00:00')
+            : undefined;
+        query.to_offset = query.to
+            ? offsetAt(String(query.to), '23:59:59')
+            : undefined;
         router.get(adminRoutes.newsletter.index().url, query, {
             preserveState: true,
             preserveScroll: true,
@@ -378,12 +396,18 @@ export default function NewsletterIndex({
                     </fieldset>
                 </div>
 
-                {(errors.from || errors.to || errors.tz) && (
+                {(errors.from ||
+                    errors.to ||
+                    errors.from_offset ||
+                    errors.to_offset) && (
                     <p
                         role="alert"
                         className="text-sm text-red-700 dark:text-red-300"
                     >
-                        {errors.from ?? errors.to ?? errors.tz}
+                        {errors.from ??
+                            errors.to ??
+                            errors.from_offset ??
+                            errors.to_offset}
                     </p>
                 )}
 
